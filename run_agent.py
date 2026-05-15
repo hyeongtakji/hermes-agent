@@ -161,6 +161,7 @@ from agent.context_compressor import ContextCompressor
 from agent.subdirectory_hints import SubdirectoryHintTracker
 from agent.prompt_caching import apply_anthropic_cache_control
 from agent.prompt_builder import build_skills_system_prompt, build_context_files_prompt, build_environment_hints, load_soul_md, TOOL_USE_ENFORCEMENT_GUIDANCE, TOOL_USE_ENFORCEMENT_MODELS, GOOGLE_MODEL_OPERATIONAL_GUIDANCE, OPENAI_MODEL_EXECUTION_GUIDANCE
+from agent.skill_activation import SkillCapConfig, build_contextual_activation_palette
 from agent.usage_pricing import estimate_usage_cost, normalize_usage
 from agent.codex_responses_adapter import (
     _derive_responses_function_call_id as _codex_derive_responses_function_call_id,
@@ -2075,9 +2076,11 @@ class AIAgent:
 
         # Skills config: nudge interval for skill creation reminders
         self._skill_nudge_interval = 10
+        self._skills_cap_config = SkillCapConfig()
         try:
             skills_config = _agent_cfg.get("skills", {})
             self._skill_nudge_interval = int(skills_config.get("creation_nudge_interval", 10))
+            self._skills_cap_config = SkillCapConfig.from_mapping(skills_config.get("cap"))
         except Exception:
             pass
 
@@ -6007,6 +6010,7 @@ class AIAgent:
             skills_prompt = build_skills_system_prompt(
                 available_tools=self.valid_tool_names,
                 available_toolsets=avail_toolsets,
+                cap_config=self._skills_cap_config,
             )
         else:
             skills_prompt = ""
@@ -12258,6 +12262,31 @@ class AIAgent:
             except Exception:
                 pass
 
+        # Contextual Activation Palette: per-request skill routing hints.
+        # This is injected into the current user message API copy only, like
+        # external memory prefetch and plugin pre_llm_call context. It must not
+        # touch the cached system prompt or the persisted messages list.
+        _skill_cap_user_context = ""
+        if "skill_view" in self.valid_tool_names:
+            try:
+                _cap_toolsets = {
+                    toolset
+                    for toolset in (
+                        get_toolset_for_tool(tool_name) for tool_name in self.valid_tool_names
+                    )
+                    if toolset
+                }
+                _cap_cwd = os.getenv("TERMINAL_CWD") or os.getcwd()
+                _skill_cap_user_context = build_contextual_activation_palette(
+                    original_user_message,
+                    available_tools=self.valid_tool_names,
+                    available_toolsets=_cap_toolsets,
+                    cap_config=self._skills_cap_config,
+                    cwd=_cap_cwd,
+                )
+            except Exception as exc:
+                logger.debug("Skill CAP palette build failed: %s", exc)
+
         # Optional opt-in runtime: if api_mode == codex_app_server, hand the
         # turn to the codex app-server subprocess (terminal/file ops/patching
         # all run inside Codex). Default Hermes path is bypassed entirely.
@@ -12421,8 +12450,9 @@ class AIAgent:
                 api_msg = msg.copy()
 
                 # Inject ephemeral context into the current turn's user message.
-                # Sources: memory manager prefetch + plugin pre_llm_call hooks
-                # with target="user_message" (the default).  Both are
+                # Sources: memory manager prefetch + skill CAP + plugin
+                # pre_llm_call hooks with target="user_message" (the default).
+                # All are
                 # API-call-time only — the original message in `messages` is
                 # never mutated, so nothing leaks into session persistence.
                 if idx == current_turn_user_idx and msg.get("role") == "user":
@@ -12431,6 +12461,8 @@ class AIAgent:
                         _fenced = build_memory_context_block(_ext_prefetch_cache)
                         if _fenced:
                             _injections.append(_fenced)
+                    if _skill_cap_user_context:
+                        _injections.append(_skill_cap_user_context)
                     if _plugin_user_context:
                         _injections.append(_plugin_user_context)
                     if _injections:
@@ -12463,13 +12495,15 @@ class AIAgent:
 
             # Build the final system message: cached prompt + ephemeral system prompt.
             # Ephemeral additions are API-call-time only (not persisted to session DB).
-            # External recall context is injected into the user message, not the system
-            # prompt, so the stable cache prefix remains unchanged.
+            # External recall and skill CAP context are injected into the
+            # user message, not the system prompt, so the stable cache prefix
+            # remains unchanged.
             #
-            # NOTE: Plugin context from pre_llm_call hooks is injected into the
-            # user message (see injection block above), NOT the system prompt.
-            # This is intentional — system prompt modifications break the prompt
-            # cache prefix.  The system prompt is reserved for Hermes internals.
+            # NOTE: Plugin context from pre_llm_call hooks and CAP routing
+            # hints are injected into the user message (see injection block
+            # above), NOT the system prompt.  This is intentional — system
+            # prompt modifications break the prompt cache prefix.  The system
+            # prompt is reserved for Hermes internals.
             #
             # Hermes invariant: the system prompt is built ONCE per session
             # (cached on ``_cached_system_prompt``) and replayed verbatim on
