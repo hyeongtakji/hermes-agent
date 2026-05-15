@@ -771,6 +771,23 @@ def handle_function_call(
                 task_id=task_id,
                 enabled_tools=sandbox_enabled,
             )
+        elif function_name == "skills_list":
+            enabled_toolsets = None
+            if enabled_tools is not None:
+                resolved_toolsets = set()
+                for tool_name in enabled_tools:
+                    toolset = registry.get_toolset_for_tool(tool_name)
+                    if toolset:
+                        resolved_toolsets.add(toolset)
+                enabled_toolsets = sorted(resolved_toolsets)
+            result = registry.dispatch(
+                function_name,
+                function_args,
+                task_id=task_id,
+                user_task=user_task,
+                enabled_tools=enabled_tools,
+                enabled_toolsets=enabled_toolsets,
+            )
         else:
             result = registry.dispatch(
                 function_name, function_args,

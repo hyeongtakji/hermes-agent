@@ -546,13 +546,50 @@ def _is_skill_disabled(name: str, platform: str = None) -> bool:
         return False
 
 
-def _find_all_skills(*, skip_disabled: bool = False) -> List[Dict[str, Any]]:
+def _skill_conditions_allow(
+    frontmatter: Dict[str, Any],
+    available_tools: Set[str] | None = None,
+    available_toolsets: Set[str] | None = None,
+) -> bool:
+    """Apply Hermes tool/toolset activation filters when context is provided."""
+    if available_tools is None and available_toolsets is None:
+        return True
+
+    from agent.skill_utils import extract_skill_conditions
+
+    conditions = extract_skill_conditions(frontmatter)
+    tools = available_tools or set()
+    toolsets = available_toolsets or set()
+
+    for toolset in conditions.get("fallback_for_toolsets", []):
+        if toolset in toolsets:
+            return False
+    for tool in conditions.get("fallback_for_tools", []):
+        if tool in tools:
+            return False
+    for toolset in conditions.get("requires_toolsets", []):
+        if toolset not in toolsets:
+            return False
+    for tool in conditions.get("requires_tools", []):
+        if tool not in tools:
+            return False
+    return True
+
+
+def _find_all_skills(
+    *,
+    skip_disabled: bool = False,
+    available_tools: Set[str] | None = None,
+    available_toolsets: Set[str] | None = None,
+) -> List[Dict[str, Any]]:
     """Recursively find all skills in ~/.hermes/skills/ and external dirs.
 
     Args:
         skip_disabled: If True, return ALL skills regardless of disabled
             state (used by ``hermes skills`` config UI). Default False
             filters out disabled skills.
+        available_tools: Active tool names for tool/toolset condition filters.
+        available_toolsets: Active toolsets for tool/toolset condition filters.
 
     Returns:
         List of skill metadata dicts (name, description, category).
@@ -585,10 +622,17 @@ def _find_all_skills(*, skip_disabled: bool = False) -> List[Dict[str, Any]]:
                 if not skill_matches_platform(frontmatter):
                     continue
 
-                name = frontmatter.get("name", skill_dir.name)[:MAX_NAME_LENGTH]
+                skill_dir_name = skill_dir.name
+                name = frontmatter.get("name", skill_dir_name)[:MAX_NAME_LENGTH]
                 if name in seen_names:
                     continue
-                if name in disabled:
+                if name in disabled or skill_dir_name in disabled:
+                    continue
+                if not _skill_conditions_allow(
+                    frontmatter,
+                    available_tools=available_tools,
+                    available_toolsets=available_toolsets,
+                ):
                     continue
 
                 description = frontmatter.get("description", "")
@@ -671,7 +715,12 @@ def _load_category_description(category_dir: Path) -> Optional[str]:
         return None
 
 
-def skills_list(category: str = None, task_id: str = None) -> str:
+def skills_list(
+    category: str = None,
+    task_id: str = None,
+    available_tools: Set[str] | None = None,
+    available_toolsets: Set[str] | None = None,
+) -> str:
     """
     List all available skills (progressive disclosure tier 1 - minimal metadata).
 
@@ -681,6 +730,8 @@ def skills_list(category: str = None, task_id: str = None) -> str:
     Args:
         category: Optional category filter (e.g., "mlops")
         task_id: Optional task identifier used to probe the active backend
+        available_tools: Hidden agent context for tool activation filters.
+        available_toolsets: Hidden agent context for toolset activation filters.
 
     Returns:
         JSON string with minimal skill info: name, description, category
@@ -699,7 +750,12 @@ def skills_list(category: str = None, task_id: str = None) -> str:
             )
 
         # Find all skills
-        all_skills = _find_all_skills()
+        all_skills = _find_all_skills(
+            available_tools=set(available_tools) if available_tools is not None else None,
+            available_toolsets=(
+                set(available_toolsets) if available_toolsets is not None else None
+            ),
+        )
 
         if not all_skills:
             return json.dumps(
@@ -1526,7 +1582,10 @@ registry.register(
     toolset="skills",
     schema=SKILLS_LIST_SCHEMA,
     handler=lambda args, **kw: skills_list(
-        category=args.get("category"), task_id=kw.get("task_id")
+        category=args.get("category"),
+        task_id=kw.get("task_id"),
+        available_tools=kw.get("enabled_tools"),
+        available_toolsets=kw.get("enabled_toolsets"),
     ),
     check_fn=check_skills_requirements,
     emoji="📚",
@@ -1564,4 +1623,3 @@ registry.register(
     check_fn=check_skills_requirements,
     emoji="📚",
 )
-

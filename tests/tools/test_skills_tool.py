@@ -331,6 +331,99 @@ class TestSkillsList:
         assert result["categories"] == ["linked"]
         assert result["skills"][0]["name"] == "knowledge-brain"
 
+    def test_active_context_filters_requires_and_fallback_skills(self, tmp_path):
+        with patch("tools.skills_tool.SKILLS_DIR", tmp_path):
+            _make_skill(tmp_path, "always-ready")
+            _make_skill(
+                tmp_path,
+                "github-only",
+                frontmatter_extra=(
+                    "metadata:\n"
+                    "  hermes:\n"
+                    "    requires_toolsets: [github]\n"
+                ),
+            )
+            _make_skill(
+                tmp_path,
+                "web-fallback",
+                frontmatter_extra=(
+                    "metadata:\n"
+                    "  hermes:\n"
+                    "    fallback_for_toolsets: [web]\n"
+                ),
+            )
+
+            unfiltered = json.loads(skills_list())
+            filtered = json.loads(
+                skills_list(
+                    available_tools={"skills_list", "skill_view", "web_search"},
+                    available_toolsets={"skills", "web"},
+                )
+            )
+
+        assert {skill["name"] for skill in unfiltered["skills"]} == {
+            "always-ready",
+            "github-only",
+            "web-fallback",
+        }
+        assert [skill["name"] for skill in filtered["skills"]] == ["always-ready"]
+
+    def test_disabled_directory_name_hides_frontmatter_alias(self, tmp_path):
+        skill_dir = tmp_path / "dir-name"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\n"
+            "name: frontmatter-name\n"
+            "description: Description for aliased skill.\n"
+            "---\n\n"
+            "# Aliased Skill\n",
+            encoding="utf-8",
+        )
+
+        with (
+            patch("tools.skills_tool.SKILLS_DIR", tmp_path),
+            patch("tools.skills_tool._get_disabled_skill_names", return_value={"dir-name"}),
+        ):
+            raw = skills_list()
+
+        result = json.loads(raw)
+        assert result["skills"] == []
+
+    def test_handle_function_call_passes_active_context(self, tmp_path, monkeypatch):
+        import model_tools
+
+        monkeypatch.setattr(model_tools, "TOOL_TO_TOOLSET_MAP", {})
+
+        def live_toolset(tool_name):
+            return {
+                "skills_list": "skills",
+                "skill_view": "skills",
+                "web_search": "web",
+            }.get(tool_name)
+
+        monkeypatch.setattr(model_tools.registry, "get_toolset_for_tool", live_toolset)
+
+        with patch("tools.skills_tool.SKILLS_DIR", tmp_path):
+            _make_skill(tmp_path, "always-ready")
+            _make_skill(
+                tmp_path,
+                "web-fallback",
+                frontmatter_extra=(
+                    "metadata:\n"
+                    "  hermes:\n"
+                    "    fallback_for_toolsets: [web]\n"
+                ),
+            )
+
+            raw = model_tools.handle_function_call(
+                "skills_list",
+                {},
+                enabled_tools=["skills_list", "skill_view", "web_search"],
+            )
+
+        result = json.loads(raw)
+        assert [skill["name"] for skill in result["skills"]] == ["always-ready"]
+
 
 # ---------------------------------------------------------------------------
 # skill_view
