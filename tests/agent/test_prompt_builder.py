@@ -266,6 +266,56 @@ class TestBuildSkillsSystemPrompt:
         assert "Debug Python scripts" in result
         assert "available_skills" in result
 
+    def test_cap_keeps_flat_list_below_threshold(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        for name in ("python-debug", "pytest-fix"):
+            skill_dir = tmp_path / "skills" / "coding" / name
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text(
+                f"---\nname: {name}\ndescription: Debug Python scripts\n---\n"
+            )
+
+        result = build_skills_system_prompt(
+            cap_config={
+                "enabled": True,
+                "flat_list_limit": 5,
+                "area_prompt_threshold": 5,
+            }
+        )
+
+        assert "<available_skills>" in result
+        assert "<skill_activation_areas>" not in result
+        assert "python-debug" in result
+        assert "pytest-fix" in result
+
+    def test_cap_switches_to_area_prompt_above_threshold(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        for idx in range(3):
+            skill_dir = tmp_path / "skills" / "coding" / f"python-skill-{idx}"
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text(
+                "---\n"
+                f"name: python-skill-{idx}\n"
+                f"description: Python helper {idx}\n"
+                "---\n\n"
+                "## Activation\n"
+                "Areas: Python, Testing\n"
+                "Triggers: pytest\n"
+            )
+
+        result = build_skills_system_prompt(
+            cap_config={
+                "enabled": True,
+                "flat_list_limit": 2,
+                "area_prompt_threshold": 2,
+            }
+        )
+
+        assert "<skill_activation_areas>" in result
+        assert "<available_skills>" not in result
+        assert "Python: 3 skills" in result
+        assert "skill_view(name)" in result
+
     def test_deduplicates_skills(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
         cat_dir = tmp_path / "skills" / "tools"
@@ -1186,6 +1236,5 @@ class TestOpenAIModelExecutionGuidance:
 # =========================================================================
 # Budget warning history stripping
 # =========================================================================
-
 
 

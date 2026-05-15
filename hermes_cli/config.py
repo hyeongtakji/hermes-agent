@@ -1194,6 +1194,19 @@ DEFAULT_CONFIG = {
         # External hub installs (trusted/community sources) are always
         # scanned regardless of this setting.
         "guard_agent_created": False,
+        # Contextual Activation Palette (CAP) keeps prompt caching stable
+        # when many skills are installed. Small skill sets still render the
+        # legacy flat startup list; larger sets render activation areas, and
+        # very large sets also get a per-request palette injected into the
+        # current user message only.
+        "cap": {
+            "enabled": True,
+            "flat_list_limit": 20,
+            "area_prompt_threshold": 20,
+            "palette_threshold": 50,
+            "palette_min": 3,
+            "palette_max": 8,
+        },
     },
 
     # Curator — background skill maintenance.
