@@ -20,6 +20,16 @@ from tools.skills_sync import (
 )
 
 
+def test_sync_skills_can_be_disabled(monkeypatch):
+    monkeypatch.setenv("HERMES_DISABLE_BUNDLED_SKILL_SYNC", "1")
+
+    result = sync_skills(quiet=True)
+
+    assert result["disabled"] is True
+    assert result["copied"] == []
+    assert result["total_bundled"] == 0
+
+
 class TestReadWriteManifest:
     def test_read_missing_manifest(self, tmp_path):
         with patch(

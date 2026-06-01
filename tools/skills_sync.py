@@ -31,7 +31,7 @@ from pathlib import Path, PurePosixPath
 from hermes_constants import get_bundled_skills_dir, get_hermes_home, get_optional_skills_dir
 from agent.skill_utils import is_excluded_skill_path
 from typing import Dict, List, Tuple
-from utils import atomic_replace
+from utils import atomic_replace, env_var_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -424,6 +424,20 @@ def sync_skills(quiet: bool = False) -> dict:
         dict with keys: copied (list), updated (list), skipped (int),
                         user_modified (list), cleaned (list), total_bundled (int)
     """
+    if env_var_enabled("HERMES_DISABLE_BUNDLED_SKILL_SYNC"):
+        if not quiet:
+            print("Bundled skill sync disabled by HERMES_DISABLE_BUNDLED_SKILL_SYNC.")
+        return {
+            "copied": [],
+            "updated": [],
+            "skipped": 0,
+            "user_modified": [],
+            "cleaned": [],
+            "total_bundled": 0,
+            "optional_provenance_backfilled": [],
+            "disabled": True,
+        }
+
     bundled_dir = _get_bundled_dir()
     if not bundled_dir.exists():
         return {
