@@ -275,6 +275,55 @@ class TestPersistence:
 
         assert captured["enabled_toolsets"] == ["hermes-acp", "mcp-olympus", "mcp-exa"]
 
+    def test_create_session_uses_benchflow_provider_env(self, tmp_path, monkeypatch):
+        captured_agent = {}
+        captured_resolve = {}
+
+        def fake_resolve_runtime_provider(**kwargs):
+            captured_resolve.update(kwargs)
+            return {
+                "provider": "custom",
+                "api_mode": "chat_completions",
+                "base_url": kwargs.get("explicit_base_url"),
+                "api_key": kwargs.get("explicit_api_key"),
+                "command": None,
+                "args": [],
+            }
+
+        def fake_agent(**kwargs):
+            captured_agent.update(kwargs)
+            return SimpleNamespace(model=kwargs.get("model"))
+
+        monkeypatch.setenv("BENCHFLOW_PROVIDER_NAME", "vllm")
+        monkeypatch.setenv("BENCHFLOW_PROVIDER_MODEL", "internal-model")
+        monkeypatch.setenv("BENCHFLOW_PROVIDER_BASE_URL", "http://llm.internal/v1")
+        monkeypatch.setenv("BENCHFLOW_PROVIDER_API_KEY", "bench-key")
+        monkeypatch.setenv("BENCHFLOW_PROVIDER_PROTOCOL", "openai-completions")
+        monkeypatch.setattr("hermes_cli.config.load_config", lambda: {
+            "model": {"provider": "openrouter", "default": "config-model"},
+        })
+        monkeypatch.setattr(
+            "hermes_cli.runtime_provider.resolve_runtime_provider",
+            fake_resolve_runtime_provider,
+        )
+        db = SessionDB(tmp_path / "state.db")
+
+        with patch("run_agent.AIAgent", side_effect=fake_agent):
+            manager = SessionManager(db=db)
+            manager.create_session(cwd="/work")
+
+        assert captured_agent["model"] == "internal-model"
+        assert captured_agent["provider"] == "custom"
+        assert captured_agent["base_url"] == "http://llm.internal/v1"
+        assert captured_agent["api_key"] == "bench-key"
+        assert captured_agent["api_mode"] == "chat_completions"
+        assert captured_resolve == {
+            "requested": "vllm",
+            "explicit_api_key": "bench-key",
+            "explicit_base_url": "http://llm.internal/v1",
+            "target_model": "internal-model",
+        }
+
     def test_create_session_writes_to_db(self, manager):
         state = manager.create_session(cwd="/project")
         db = manager._get_db()

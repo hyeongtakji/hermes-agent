@@ -62,7 +62,7 @@ def get_hermes_home() -> Path:
 
     val = os.environ.get("HERMES_HOME", "").strip()
     if val:
-        return Path(val)
+        return Path(os.path.expanduser(os.path.expandvars(val)))
 
     # Guard: if a non-default profile is sticky-active, warn once that
     # the fallback to the default profile is almost certainly wrong.

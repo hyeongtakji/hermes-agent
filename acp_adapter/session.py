@@ -155,6 +155,36 @@ def _expand_acp_enabled_toolsets(
     return expanded
 
 
+_BENCHFLOW_PROTOCOL_API_MODES = {
+    "openai-completions": "chat_completions",
+    "openai-responses": "codex_responses",
+    "anthropic-messages": "anthropic_messages",
+}
+
+
+def _benchflow_env(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+def _split_provider_model(model_id: str | None) -> tuple[str | None, str]:
+    raw = str(model_id or "").strip()
+    if "/" not in raw:
+        return None, raw
+    provider, _, model_name = raw.partition("/")
+    provider = provider.strip().lower()
+    model_name = model_name.strip()
+    if not provider or not model_name:
+        return None, raw
+    return provider, model_name
+
+
+def _benchflow_api_mode(protocol: str | None) -> str | None:
+    raw = str(protocol or "").strip().lower()
+    if not raw:
+        return None
+    return _BENCHFLOW_PROTOCOL_API_MODES.get(raw, raw)
+
+
 def _clear_task_cwd(task_id: str) -> None:
     """Remove task-specific cwd overrides for an ACP session."""
     if not task_id:
@@ -587,6 +617,37 @@ class SessionManager:
         elif isinstance(model_cfg, str) and model_cfg.strip():
             default_model = model_cfg.strip()
 
+        bench_provider = _benchflow_env("BENCHFLOW_PROVIDER_NAME")
+        bench_model = _benchflow_env("BENCHFLOW_PROVIDER_MODEL")
+        bench_base_url = _benchflow_env("BENCHFLOW_PROVIDER_BASE_URL")
+        bench_protocol = _benchflow_env("BENCHFLOW_PROVIDER_PROTOCOL")
+        bench_api_key = (
+            _benchflow_env("BENCHFLOW_PROVIDER_API_KEY")
+            or _benchflow_env("OPENAI_API_KEY")
+        )
+        has_benchflow_provider = any(
+            [bench_provider, bench_model, bench_base_url, bench_protocol]
+        )
+
+        selected_model = model or bench_model or default_model
+        provider_from_model, stripped_model = _split_provider_model(selected_model)
+        if provider_from_model and (
+            provider_from_model == (requested_provider or "").strip().lower()
+            or provider_from_model == bench_provider.strip().lower()
+            or not requested_provider
+        ):
+            selected_model = stripped_model
+
+        resolved_requested_provider = (
+            requested_provider
+            or bench_provider
+            or provider_from_model
+            or config_provider
+        )
+        explicit_base_url = base_url or bench_base_url or None
+        explicit_api_key = bench_api_key if has_benchflow_provider else None
+        resolved_api_mode = api_mode or _benchflow_api_mode(bench_protocol)
+
         configured_mcp_servers = [
             name
             for name, cfg in (config.get("mcp_servers") or {}).items()
@@ -602,16 +663,21 @@ class SessionManager:
             "quiet_mode": True,
             "session_id": session_id,
             "session_db": self._get_db(),
-            "model": model or default_model,
+            "model": selected_model,
         }
 
         try:
-            runtime = resolve_runtime_provider(requested=requested_provider or config_provider)
+            runtime = resolve_runtime_provider(
+                requested=resolved_requested_provider,
+                explicit_api_key=explicit_api_key,
+                explicit_base_url=explicit_base_url,
+                target_model=selected_model,
+            )
             kwargs.update(
                 {
                     "provider": runtime.get("provider"),
-                    "api_mode": api_mode or runtime.get("api_mode"),
-                    "base_url": base_url or runtime.get("base_url"),
+                    "api_mode": resolved_api_mode or runtime.get("api_mode"),
+                    "base_url": explicit_base_url or runtime.get("base_url"),
                     "api_key": runtime.get("api_key"),
                     "command": runtime.get("command"),
                     "args": list(runtime.get("args") or []),
