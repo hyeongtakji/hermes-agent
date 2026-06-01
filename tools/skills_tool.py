@@ -72,6 +72,7 @@ import logging
 from hermes_constants import get_hermes_home, display_hermes_home
 import os
 import re
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Set, Tuple
@@ -840,6 +841,8 @@ def _serve_plugin_skill(
             "name": f"{namespace}:{bare}",
             "content": f"{banner}{rendered_content}" if banner else rendered_content,
             "description": description,
+            "path": str(skill_md),
+            "skill_dir": str(skill_md.parent),
             "linked_files": None,
             "readiness_status": SkillReadinessStatus.AVAILABLE.value,
         },
@@ -847,7 +850,7 @@ def _serve_plugin_skill(
     )
 
 
-def skill_view(
+def _skill_view_impl(
     name: str,
     file_path: str = None,
     task_id: str = None,
@@ -1204,6 +1207,9 @@ def skill_view(
                         "file": file_path,
                         "content": f"[Binary file: {target_file.name}, size: {target_file.stat().st_size} bytes]",
                         "is_binary": True,
+                        "path": str(skill_md),
+                        "skill_dir": str(skill_dir) if skill_dir else None,
+                        "category": _get_category_from_path(skill_md),
                     },
                     ensure_ascii=False,
                 )
@@ -1215,6 +1221,9 @@ def skill_view(
                     "file": file_path,
                     "content": content,
                     "file_type": target_file.suffix,
+                    "path": str(skill_md),
+                    "skill_dir": str(skill_dir) if skill_dir else None,
+                    "category": _get_category_from_path(skill_md),
                 },
                 ensure_ascii=False,
             )
@@ -1388,6 +1397,7 @@ def skill_view(
             "content": rendered_content,
             "path": rel_path,
             "skill_dir": str(skill_dir) if skill_dir else None,
+            "category": _get_category_from_path(skill_md),
             "linked_files": linked_files if linked_files else None,
             "usage_hint": "To view linked files, call skill_view(name, file_path) where file_path is e.g. 'references/api.md' or 'assets/config.yaml'"
             if linked_files
@@ -1437,6 +1447,80 @@ def skill_view(
 
     except Exception as e:
         return tool_error(str(e), success=False)
+
+
+def _trace_skill_view_attempt(
+    *,
+    requested_name: str,
+    file_path: str | None,
+    task_id: str | None,
+    result: str,
+) -> None:
+    trace_path = os.getenv("HERMES_SKILL_TRACE_PATH", "").strip()
+    if not trace_path:
+        return
+
+    success = False
+    resolved_name = None
+    category = None
+    skill_md_path = None
+    error = None
+    try:
+        parsed = json.loads(result)
+        if isinstance(parsed, dict):
+            success = bool(parsed.get("success"))
+            resolved_name = parsed.get("name")
+            category = parsed.get("category")
+            error = parsed.get("error") if not success else None
+            skill_dir = parsed.get("skill_dir")
+            if skill_dir:
+                candidate = Path(str(skill_dir)) / "SKILL.md"
+                skill_md_path = str(candidate)
+            elif parsed.get("path"):
+                skill_md_path = str(parsed.get("path"))
+    except Exception as exc:
+        error = f"failed to parse skill_view result for tracing: {exc}"
+
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "event": "skill_view",
+        "task_id": task_id,
+        "requested_skill_name": requested_name,
+        "requested_file_path": file_path,
+        "resolved_skill_name": resolved_name,
+        "category": category,
+        "skill_md_path": skill_md_path,
+        "success": success,
+        "error": error,
+    }
+    try:
+        path = Path(os.path.expanduser(os.path.expandvars(trace_path)))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception:
+        logger.debug("Failed to write skill trace to %s", trace_path, exc_info=True)
+
+
+def skill_view(
+    name: str,
+    file_path: str = None,
+    task_id: str = None,
+    preprocess: bool = True,
+) -> str:
+    result = _skill_view_impl(
+        name,
+        file_path=file_path,
+        task_id=task_id,
+        preprocess=preprocess,
+    )
+    _trace_skill_view_attempt(
+        requested_name=name,
+        file_path=file_path,
+        task_id=task_id,
+        result=result,
+    )
+    return result
 
 
 
@@ -1539,6 +1623,8 @@ def _skill_view_with_bump(args, **kw):
     result = skill_view(
         name, file_path=args.get("file_path"), task_id=kw.get("task_id")
     )
+    if env_var_enabled("HERMES_SKILLS_READ_ONLY"):
+        return result
     try:
         parsed = json.loads(result)
         if isinstance(parsed, dict) and parsed.get("success"):

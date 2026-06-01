@@ -301,6 +301,7 @@ def get_tool_definitions(
             registry._generation,
             cfg_fp,
             bool(os.environ.get("HERMES_KANBAN_TASK")),
+            os.environ.get("HERMES_SKILLS_READ_ONLY", "").strip().lower(),
         )
         cached = _tool_defs_cache.get(cache_key)
         if cached is not None:
@@ -387,6 +388,13 @@ def _compute_tool_definitions(
     # all check the tool registry for plugin-provided toolsets.  No bypass
     # needed; plugins respect enabled_toolsets / disabled_toolsets like any
     # other toolset.
+    if os.environ.get("HERMES_SKILLS_READ_ONLY", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        tools_to_include.discard("skill_manage")
 
     # Ask the registry for schemas (only returns tools whose check_fn passes)
     filtered_tools = registry.get_definitions(tools_to_include, quiet=quiet_mode)

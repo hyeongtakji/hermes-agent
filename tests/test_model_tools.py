@@ -8,6 +8,7 @@ import pytest
 from model_tools import (
     handle_function_call,
     get_all_tool_names,
+    get_tool_definitions,
     get_toolset_for_tool,
     _AGENT_LOOP_TOOLS,
     _LEGACY_TOOLSET_MAP,
@@ -111,6 +112,17 @@ class TestHandleFunctionCall:
         assert post_duration == transform_duration
         # pre_tool_call does NOT get duration_ms (nothing has run yet).
         assert "duration_ms" not in kwargs_by_hook["pre_tool_call"]
+
+
+class TestGetToolDefinitions:
+    def test_read_only_skills_mode_hides_skill_manage(self, monkeypatch):
+        monkeypatch.setenv("HERMES_SKILLS_READ_ONLY", "1")
+
+        tools = get_tool_definitions(enabled_toolsets=["skills"], quiet_mode=True)
+        names = {tool["function"]["name"] for tool in tools}
+
+        assert {"skills_list", "skill_view"} <= names
+        assert "skill_manage" not in names
 
 
 # =========================================================================

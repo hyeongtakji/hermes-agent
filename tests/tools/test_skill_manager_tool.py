@@ -510,6 +510,19 @@ class TestRemoveFile:
 
 
 class TestSkillManageDispatcher:
+    def test_read_only_mode_blocks_mutations(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HERMES_SKILLS_READ_ONLY", "1")
+        with _skill_dir(tmp_path):
+            raw = skill_manage(
+                action="create",
+                name="test-skill",
+                content=VALID_SKILL_CONTENT,
+            )
+        result = json.loads(raw)
+        assert result["success"] is False
+        assert "read" in result["error"].lower()
+        assert not (tmp_path / "test-skill").exists()
+
     def test_unknown_action(self, tmp_path):
         with _skill_dir(tmp_path):
             raw = skill_manage(action="explode", name="test")

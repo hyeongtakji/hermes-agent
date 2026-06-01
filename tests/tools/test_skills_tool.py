@@ -373,6 +373,36 @@ class TestSkillView:
         assert result["name"] == "my-skill"
         assert "Step 1" in result["content"]
 
+    def test_skill_view_trace_records_success_and_failure(self, tmp_path, monkeypatch):
+        trace_path = tmp_path / "trace" / "skill_trace.jsonl"
+        monkeypatch.setenv("HERMES_SKILL_TRACE_PATH", str(trace_path))
+        monkeypatch.setenv("HERMES_SKILLS_READ_ONLY", "1")
+
+        with patch("tools.skills_tool.SKILLS_DIR", tmp_path / "skills"):
+            _make_skill(tmp_path / "skills", "my-skill", category="smoke")
+            skills_tool_module._skill_view_with_bump(
+                {"name": "my-skill"},
+                task_id="task-1",
+            )
+            skills_tool_module._skill_view_with_bump(
+                {"name": "missing-skill"},
+                task_id="task-1",
+            )
+
+        records = [
+            json.loads(line)
+            for line in trace_path.read_text(encoding="utf-8").splitlines()
+        ]
+        assert len(records) == 2
+        assert records[0]["requested_skill_name"] == "my-skill"
+        assert records[0]["resolved_skill_name"] == "my-skill"
+        assert records[0]["category"] == "smoke"
+        assert records[0]["skill_md_path"].endswith("my-skill/SKILL.md")
+        assert records[0]["success"] is True
+        assert records[1]["requested_skill_name"] == "missing-skill"
+        assert records[1]["success"] is False
+        assert "not found" in records[1]["error"].lower()
+
     def test_skill_view_applies_template_vars(self, tmp_path):
         with (
             patch("tools.skills_tool.SKILLS_DIR", tmp_path),

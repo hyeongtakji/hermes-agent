@@ -830,6 +830,12 @@ def skill_manage(
 
     Returns JSON string with results.
     """
+    if is_truthy_value(os.getenv("HERMES_SKILLS_READ_ONLY")):
+        return tool_error(
+            "Skill management is disabled because HERMES_SKILLS_READ_ONLY is active.",
+            success=False,
+        )
+
     if action == "create":
         if not content:
             return tool_error("content is required for 'create'. Provide the full SKILL.md text (frontmatter + body).", success=False)
